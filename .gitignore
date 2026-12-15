@@ -1,0 +1,7 @@
+bot/bot_token.txt
+bot/leads.json
+.env
+_vercel_dist/
+__pycache__/
+*.pyc
+.DS_Store
