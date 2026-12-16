@@ -1,10 +1,9 @@
 /* ==========================================================================
-   Client Portal (Vodiy House)
-   Step 1: Company Landing ("Посмотреть квартиры")
-   Step 2: Top-Down Map with Address Search & Numbered Houses
-   Step 3: Interactive 3D Building (10 floors x 5 apts, floor hover highlight)
-   Step 4: Top-Down Floor Plan (5 apts with prices / "Уже куплена", hover highlight)
-   Step 5: Apartment Detail + Photos + District/Infrastructure + Buy & Contact Seller
+   Client Luxury Architectural Showcase (Vodiy House · AISA v2.0)
+   - Live Day / Evening Photorealistic Ambient Crossfade
+   - Full-Bleed HUD (THE AURELLE + SAMAR inspired, authentic Fergana/Uzbekistan)
+   - Unified Top Floor + Roof Crown Highlight
+   - Smooth Camera Zoom Fly-In Transitions (Map -> Facade -> 3D Floor -> Interior)
    ========================================================================== */
 
 window.ClientPortal = (() => {
@@ -12,12 +11,16 @@ window.ClientPortal = (() => {
   let mapSearch = '';
   let selectedBuildingId = null;
   let selectedFloor = null;
+  let hoveredFloor = 10;
   let selectedAptId = null;
+  let activeRoomIdx = 0;
   let downPct = 30;
   let months = 24;
+  let isTransitioning = false;
 
   function goTo(newStep) {
     step = newStep;
+    isTransitioning = false;
     if (step === 'home' || step === 'map') {
       selectedBuildingId = null;
       selectedFloor = null;
@@ -30,6 +33,23 @@ window.ClientPortal = (() => {
     }
   }
 
+  // Smooth Camera Zoom Fly-In helper (SAMAR style)
+  function flyIntoTarget(layerEl, originXPercent, originYPercent, onComplete) {
+    if (!layerEl || isTransitioning) {
+      if (!isTransitioning) onComplete();
+      return;
+    }
+    isTransitioning = true;
+    layerEl.style.transformOrigin = `${originXPercent}% ${originYPercent}%`;
+    requestAnimationFrame(() => {
+      layerEl.classList.add('flying-in');
+      setTimeout(() => {
+        isTransitioning = false;
+        onComplete();
+      }, 480);
+    });
+  }
+
   function render(container, app) {
     const state = AisaStore.getState();
     const building = state.buildings.find(b => b.id === selectedBuildingId) || null;
@@ -37,615 +57,658 @@ window.ClientPortal = (() => {
 
     if (step === 'home') return renderHome(container, state, app);
     if (step === 'map') return renderMap(container, state, app);
-    if (step === 'building3d' && building) return renderBuilding3D(container, building, app);
-    if (step === 'floor' && building && selectedFloor) return renderFloorPlan(container, building, selectedFloor, app);
-    if (step === 'apartment' && foundApt) return renderApartmentDetail(container, foundApt.building, foundApt.apartment, state, app);
+    if (step === 'building3d' && building) return renderBuildingFacade(container, building, state, app);
+    if (step === 'floor' && building && selectedFloor) return renderFloorCutaway(container, building, selectedFloor, app);
+    if (step === 'apartment' && foundApt) return renderApartmentSuite(container, foundApt.building, foundApt.apartment, state, app);
 
     step = 'home';
     renderHome(container, state, app);
   }
 
-  function renderStepper(building, floor, apt) {
+  function renderBreadcrumbs(building, floor, apt) {
     return `
-      <div class="drill-stepper">
-        <button class="step-crumb done" data-step="home">🏛️ О компании</button>
-        <span class="step-sep">›</span>
-        <button class="step-crumb ${step === 'map' ? 'active' : 'done'}" data-step="map">🗺️ Карта домов (Вид сверху)</button>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <button class="btn btn-glass btn-sm" data-crumb="home">🏛️ Vodiy House</button>
+        <span style="color:#64748b;">/</span>
+        <button class="btn ${step === 'map' ? 'btn-gold' : 'btn-glass'} btn-sm" data-crumb="map">🗺️ Генплан с воздуха</button>
         ${building ? `
-          <span class="step-sep">›</span>
-          <button class="step-crumb ${step === 'building3d' ? 'active' : 'done'}" data-step="building3d">🏢 Дом №${building.number} (3D)</button>
+          <span style="color:#64748b;">/</span>
+          <button class="btn ${step === 'building3d' ? 'btn-gold' : 'btn-glass'} btn-sm" data-crumb="building3d">🏢 Дом №${building.number}</button>
         ` : ''}
         ${floor ? `
-          <span class="step-sep">›</span>
-          <button class="step-crumb ${step === 'floor' ? 'active' : 'done'}" data-step="floor">📐 Этаж ${floor} (План)</button>
+          <span style="color:#64748b;">/</span>
+          <button class="btn ${step === 'floor' ? 'btn-gold' : 'btn-glass'} btn-sm" data-crumb="floor">📐 Этаж ${floor}</button>
         ` : ''}
         ${apt ? `
-          <span class="step-sep">›</span>
-          <button class="step-crumb active" data-step="apartment">🔑 Кв. №${apt.number}</button>
+          <span style="color:#64748b;">/</span>
+          <button class="btn btn-gold btn-sm" data-crumb="apartment">🔑 Кв. №${apt.number}</button>
         ` : ''}
       </div>
     `;
   }
 
-  function bindStepper(container, app) {
-    container.querySelectorAll('[data-step]').forEach(btn => {
+  function bindBreadcrumbs(container, app) {
+    container.querySelectorAll('[data-crumb]').forEach(btn => {
       btn.addEventListener('click', () => {
-        goTo(btn.dataset.step);
+        goTo(btn.dataset.crumb);
         app.rerender();
       });
     });
   }
 
-  // STEP 1: COMPANY HOME
+  // =========================================================================
+  // SCREEN 1: IMMERSIVE LUXURY HERO + RESIDENCES (DAY / EVENING REACTIVE)
+  // =========================================================================
   function renderHome(container, state, app) {
+    const isDay = state.lighting === 'day';
     const totalApts = state.buildings.reduce((s, b) => s + b.apartments.length, 0);
     const freeApts = state.buildings.reduce((s, b) => s + b.apartments.filter(a => a.status === 'available').length, 0);
 
     container.innerHTML = `
-      <section class="hero-banner">
-        <div class="hero-left">
-          <span class="badge badge-gold" style="background:rgba(227,184,89,0.2);color:#fef08a;">🏆 Агентство новостроек №1 в Фергане</span>
-          <h1 class="hero-title">
-            <span>Vodiy House</span> — ваш идеальный дом в Фергане с 3D-выбором квартир
-          </h1>
-          <p class="hero-text">
-            Мы объединили лучшие жилые комплексы Ферганы в единой системе <strong>AISA</strong>: смотрите расположение домов на карте сверху, выбирайте этаж прямо на 3D-модели здания, сравнивайте планировки с актуальными ценами и бронируйте квартиру напрямую без переплат.
-          </p>
-          <div class="hero-cta">
-            <button class="btn btn-gold btn-xl" id="cta-view-apts">🏢 Посмотреть квартиры на карте →</button>
-            <button class="btn btn-dark-ghost btn-lg" id="cta-open-tg">✈ Поиск в Telegram-боте</button>
-            ${!state.currentUser ? `<button class="btn btn-dark-ghost btn-lg" id="cta-open-auth">👤 Регистрация / Вход</button>` : ''}
+      <div class="showcase-wrap">
+        <section class="luxury-hero">
+          <div class="luxury-hero-bg">
+            <img src="assets/building_day.jpg" alt="Vodiy House День" class="day-night-img ${isDay ? '' : 'hidden-layer'}">
+            <img src="assets/building_night.jpg" alt="Vodiy House Вечер" class="day-night-img ${isDay ? 'hidden-layer' : ''}">
           </div>
-        </div>
+          <div class="luxury-hero-scrim"></div>
 
-        <div class="hero-stats">
-          <div class="hero-stat-box">
-            <strong>${state.buildings.length} ЖК</strong>
-            <span>Актуальных жилых комплексов на карте Ферганы</span>
-          </div>
-          <div class="hero-stat-box">
-            <strong>${freeApts} из ${totalApts}</strong>
-            <span>Свободных квартир с точными ценами онлайн</span>
-          </div>
-          <div class="hero-stat-box">
-            <strong>0% / 36 мес</strong>
-            <span>Прямая рассрочка от застройщика без банков</span>
-          </div>
-          <div class="hero-stat-box">
-            <strong>3D-тур</strong>
-            <span>Выбор дома → этажа → планировки и фото района</span>
-          </div>
-        </div>
-      </section>
+          <div class="luxury-hero-content">
+            <div>
+              <div class="editorial-eyebrow">✦ ФЕРГАНА · ПРЕМИАЛЬНЫЕ КВАРТАЛЫ НОВОГО ПОКОЛЕНИЯ</div>
+              <h1 class="editorial-h1">
+                Архитектура <em>новой жизни</em><br>в сердце Ферганы
+              </h1>
+              <p class="hero-lead">
+                Натуральный травертин, тенистые аллеи чинар, закрытые дворы без машин и панорамный вид на горы. Выберите корпус на аэросъёмке, проведите по этажам здания и войдите внутрь своей будущей квартиры онлайн.
+              </p>
+              <div style="margin-top:28px;display:flex;gap:12px;flex-wrap:wrap;">
+                <button class="btn btn-gold btn-xl" id="hero-open-map">🗺️ Выбрать квартиру на генплане →</button>
+                <button class="btn btn-glass btn-lg" id="hero-toggle-light">
+                  ${isDay ? '🌙 Посмотреть вечернюю подсветку' : '☀️ Посмотреть при дневном свете'}
+                </button>
+                <button class="btn btn-glass btn-lg" id="hero-open-tg">✈ Telegram-подбор</button>
+              </div>
+            </div>
 
-      <div class="grid-3">
-        <div class="card">
-          <div class="card-body">
-            <div style="font-size:28px;margin-bottom:8px;">🗺️</div>
-            <h3>1. Карта и вид сверху</h3>
-            <p style="color:var(--text-secondary);margin-top:6px;">Введите нужную улицу или район Ферганы — на карте сразу отобразятся все дома Vodiy House с номерами и ближайшей инфраструктурой.</p>
+            <div class="hero-glass-metrics">
+              <div class="metric-glass-tile">
+                <strong>${state.buildings.length} корпуса</strong>
+                <span>Современных 10-этажных домов в лучших локациях Ферганы</span>
+              </div>
+              <div class="metric-glass-tile">
+                <strong>${freeApts} / ${totalApts}</strong>
+                <span>Свободных резиденций с онлайн-ценами и 3D-планами</span>
+              </div>
+              <div class="metric-glass-tile">
+                <strong>0% · 36 мес</strong>
+                <span>Беспроцентная рассрочка напрямую от застройщика</span>
+              </div>
+              <div class="metric-glass-tile">
+                <strong>3.20 м</strong>
+                <span>Высота потолков и панорамное энергосберегающее остекление</span>
+              </div>
+            </div>
           </div>
-        </div>
-        <div class="card">
-          <div class="card-body">
-            <div style="font-size:28px;margin-bottom:8px;">🏢</div>
-            <h3>2. Интерактивный 3D-дом</h3>
-            <p style="color:var(--text-secondary);margin-top:6px;">Наводите мышью по этажам 10-этажного дома — каждый этаж подсвечивается и показывает количество свободных квартир и цены.</p>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-body">
-            <div style="font-size:28px;margin-bottom:8px;">🔑</div>
-            <h3>3. План этажа и покупка</h3>
-            <p style="color:var(--text-secondary);margin-top:6px;">На виде сверху видно каждую из 5 квартир с ценой или статусом «Уже куплена». Внутри — фото квартиры, маршрутки, больницы и кнопка покупки.</p>
-          </div>
-        </div>
-      </div>
+        </section>
 
-      <div class="card">
-        <div class="card-header">
-          <h3>✨ Жилые комплексы Vodiy House</h3>
-          <button class="btn btn-obsidian btn-sm" id="btn-all-on-map">Открыть все на карте →</button>
-        </div>
-        <div class="card-body">
-          <div class="grid-2">
+        <section class="showcase-section">
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;">
+            <div>
+              <div class="editorial-eyebrow">КОЛЛЕКЦИЯ КОРПУСОВ VODIY HOUSE</div>
+              <h2 class="serif-title" style="font-size:36px;color:#fff;">Выберите свой дом в Фергане</h2>
+            </div>
+            <button class="btn btn-gold" id="sec-open-map">Открыть интерактивный генплан с воздуха →</button>
+          </div>
+
+          <div class="residence-cards-grid">
             ${state.buildings.map(b => {
               const avail = b.apartments.filter(a => a.status === 'available').length;
               const minP = Math.min(...b.apartments.filter(a => a.status === 'available').map(a => a.price), b.apartments[0]?.price || 380000000);
               return `
-                <div style="border:1.5px solid var(--border);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:10px;cursor:pointer;transition:all 0.2s;" data-quick-building="${b.id}">
-                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-                    <div>
-                      <span class="badge badge-gold">Дом №${b.number}</span>
-                      <h4 style="font-size:17px;margin-top:6px;">${b.name}</h4>
-                      <div style="font-size:12.5px;color:var(--text-muted);">📍 ${b.address} · Сдача: ${b.delivery}</div>
-                    </div>
-                    <span class="badge badge-emerald">${avail} своб.</span>
+                <div class="residence-luxury-card" data-card-b="${b.id}">
+                  <div class="thumb">
+                    <img src="${isDay ? 'assets/building_day.jpg' : 'assets/building_night.jpg'}" alt="${b.name}">
+                    <span class="badge badge-gold" style="position:absolute;top:12px;left:12px;background:rgba(8,14,23,0.82);">Дом №${b.number}</span>
+                    <span class="badge badge-emerald" style="position:absolute;top:12px;right:12px;background:rgba(6,95,70,0.9);color:#fff;">${avail} свободно</span>
                   </div>
-                  <p style="font-size:13px;color:var(--text-secondary);">${b.districtDesc}</p>
-                  <div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid var(--border);">
-                    <strong style="font-size:15px;color:var(--obsidian);">от ${Visuals.fmtMln(minP)}</strong>
-                    <span class="btn btn-gold btn-sm">Открыть 3D-дом →</span>
+                  <div class="body">
+                    <h4 style="font-size:16.5px;color:#fff;">${b.name}</h4>
+                    <div style="font-size:12.5px;color:#94a3b8;">📍 ${b.address}</div>
+                    <p style="font-size:12.5px;color:#cbd5e1;line-height:1.5;flex:1;">${b.districtDesc}</p>
+                    <div style="display:flex;justify-content:space-between;align-items:center;padding-top:12px;border-top:1px solid rgba(255,255,255,0.1);margin-top:6px;">
+                      <strong style="color:var(--gold-bright);font-size:15px;">от ${Visuals.fmtMln(minP)}</strong>
+                      <span style="font-size:12.5px;font-weight:700;color:#fff;">Выбрать этаж →</span>
+                    </div>
                   </div>
                 </div>
               `;
             }).join('')}
           </div>
-        </div>
+        </section>
       </div>
     `;
 
-    container.querySelector('#cta-view-apts').onclick = () => { step = 'map'; app.rerender(); };
-    container.querySelector('#btn-all-on-map').onclick = () => { step = 'map'; app.rerender(); };
-    container.querySelector('#cta-open-tg').onclick = () => app.switchMode('tgbot');
-    const authBtn = container.querySelector('#cta-open-auth');
-    if (authBtn) authBtn.onclick = () => app.openAuthModal();
+    container.querySelector('#hero-open-map').onclick = () => { step = 'map'; app.rerender(); };
+    container.querySelector('#sec-open-map').onclick = () => { step = 'map'; app.rerender(); };
+    container.querySelector('#hero-toggle-light').onclick = () => {
+      AisaStore.setLighting(isDay ? 'night' : 'day');
+    };
+    container.querySelector('#hero-open-tg').onclick = () => app.switchMode('tgbot');
 
-    container.querySelectorAll('[data-quick-building]').forEach(el => {
-      el.addEventListener('click', () => {
-        selectedBuildingId = el.dataset.quickBuilding;
+    container.querySelectorAll('[data-card-b]').forEach(card => {
+      card.addEventListener('click', () => {
+        selectedBuildingId = card.dataset.cardB;
+        hoveredFloor = 10;
         step = 'building3d';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
         app.rerender();
       });
     });
   }
 
-  // STEP 2: INTERACTIVE TOP-DOWN MAP WITH ADDRESS SEARCH
+  // =========================================================================
+  // SCREEN 2: PHOTOREALISTIC AERIAL MASTERPLAN (DAY / EVENING + ZOOM FLY-IN)
+  // =========================================================================
   function renderMap(container, state, app) {
-    const filtered = state.buildings.filter(b =>
-      !mapSearch || `${b.name} ${b.address} дом ${b.number} ${b.district}`.toLowerCase().includes(mapSearch.toLowerCase())
-    );
+    const activeB = state.buildings[0];
 
     container.innerHTML = `
-      ${renderStepper(null, null, null)}
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h3>🗺️ Карта объектов Vodiy House (Вид сверху)</h3>
-            <p style="font-size:12.5px;color:var(--text-muted);">Введите адрес или выберите дом с номером прямо на карте</p>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <input class="input" id="map-address-search" style="width:300px;" placeholder="🔍 Введите адрес (напр. Сайилгох, Киргили, Дом 1)..." value="${mapSearch}">
-            ${mapSearch ? `<button class="btn btn-secondary btn-sm" id="clear-map-search">Сбросить</button>` : ''}
+      <div class="cinematic-viewport">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          ${renderBreadcrumbs(null, null, null)}
+          <div class="glass-search-bar">
+            <span>🔍</span>
+            <input id="aerial-search-inp" placeholder="Поиск по улице или дому (Сайилгох, Киргили, Дом 1)..." value="${mapSearch}">
+            ${mapSearch ? `<button class="btn btn-dark-ghost btn-sm" id="aerial-clear" style="padding:3px 9px;">✕</button>` : ''}
           </div>
         </div>
-        <div class="card-body">
-          <div class="grid-main-side">
-            <div class="visual-stage">
-              ${Visuals.renderTopDownMap(state.buildings, mapSearch)}
-            </div>
 
-            <div style="display:flex;flex-direction:column;gap:12px;">
-              <h4 style="font-size:15px;">Дома на карте (${filtered.length})</h4>
-              ${filtered.map(b => {
-                const avail = b.apartments.filter(a => a.status === 'available').length;
-                const minP = Math.min(...b.apartments.filter(a => a.status === 'available').map(a => a.price), b.apartments[0]?.price || 380000000);
-                return `
-                  <div class="hover-info-panel" style="cursor:pointer;border-color:var(--border);" data-list-building="${b.id}">
-                    <div style="display:flex;justify-content:space-between;align-items:center;">
-                      <span class="badge badge-gold">Дом №${b.number}</span>
-                      <span class="badge badge-emerald">Свободно: ${avail} кв.</span>
-                    </div>
-                    <strong style="font-size:15px;">${b.name}</strong>
-                    <div style="font-size:12.5px;color:var(--text-muted);">📍 ${b.address}</div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;">
-                      <span style="font-weight:700;color:var(--obsidian);">от ${Visuals.fmtMln(minP)}</span>
-                      <span class="btn btn-gold btn-sm">3D-вид дома →</span>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
+        <div class="stage-with-dock">
+          <div class="photo-stage-frame">
+            ${Visuals.renderAerialMasterplan(state.buildings, state.lighting, mapSearch, activeB?.id)}
+
+            <div class="hud-top-left">
+              <span class="badge badge-gold" style="background:rgba(8,14,23,0.84);padding:7px 13px;font-size:12px;">
+                🦅 Генплан с высоты птичьего полёта · Нажмите на любой дом
+              </span>
             </div>
           </div>
+
+          <aside class="glass-panel hud-side-dock" id="aerial-hover-card"></aside>
         </div>
       </div>
     `;
 
-    bindStepper(container, app);
+    bindBreadcrumbs(container, app);
 
-    const searchInp = container.querySelector('#map-address-search');
-    searchInp.addEventListener('input', (e) => {
+    const hoverCard = container.querySelector('#aerial-hover-card');
+    const updateBuildingCard = (b, zoomX = 50, zoomY = 50) => {
+      if (!b) return;
+      const avail = b.apartments.filter(a => a.status === 'available').length;
+      const minP = Math.min(...b.apartments.filter(a => a.status === 'available').map(a => a.price), b.apartments[0]?.price || 380000000);
+      hoverCard.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="badge badge-gold">ДОМ №${b.number}</span>
+          <span class="badge badge-emerald">${avail} свободно</span>
+        </div>
+        <h3 class="serif-title" style="font-size:26px;line-height:1.15;color:#fff;">${b.name}</h3>
+        <div style="font-size:12.5px;color:#cbd5e1;">📍 ${b.address} · Сдача: ${b.delivery}</div>
+        <p style="font-size:12.5px;color:#94a3b8;line-height:1.5;">${b.districtDesc}</p>
+        <div style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);display:flex;justify-content:space-between;align-items:baseline;">
+          <span style="font-size:12px;color:#94a3b8;">Стоимость от</span>
+          <strong style="font-size:19px;color:var(--gold-bright);">${Visuals.fmtMln(minP)}</strong>
+        </div>
+        <button class="btn btn-gold" id="hud-fly-building" style="width:100%;margin-top:4px;">
+          🏢 Приблизить Дом №${b.number} →
+        </button>
+      `;
+      hoverCard.querySelector('#hud-fly-building').onclick = () => triggerBuildingFlyIn(b.id, zoomX, zoomY);
+    };
+
+    const triggerBuildingFlyIn = (bId, zx, zy) => {
+      const layer = container.querySelector('#aerial-zoom-layer');
+      flyIntoTarget(layer, zx, zy, () => {
+        selectedBuildingId = bId;
+        hoveredFloor = 10;
+        step = 'building3d';
+        app.rerender();
+      });
+    };
+
+    updateBuildingCard(activeB, 29.6, 27.7);
+
+    container.querySelectorAll('[data-aerial-house]').forEach(g => {
+      const b = state.buildings.find(x => x.id === g.getAttribute('data-aerial-house'));
+      const zx = Number(g.getAttribute('data-zoom-x')) || 50;
+      const zy = Number(g.getAttribute('data-zoom-y')) || 50;
+      g.addEventListener('mouseenter', () => {
+        container.querySelectorAll('[data-aerial-house]').forEach(el => el.classList.toggle('active', el === g));
+        updateBuildingCard(b, zx, zy);
+      });
+      g.addEventListener('click', () => triggerBuildingFlyIn(b.id, zx, zy));
+    });
+
+    const inp = container.querySelector('#aerial-search-inp');
+    inp.addEventListener('input', (e) => {
       mapSearch = e.target.value;
       app.rerender();
-      const el = document.querySelector('#map-address-search');
+      const el = document.querySelector('#aerial-search-inp');
       if (el) { el.focus(); el.setSelectionRange(mapSearch.length, mapSearch.length); }
     });
-
-    const clearBtn = container.querySelector('#clear-map-search');
-    if (clearBtn) clearBtn.onclick = () => { mapSearch = ''; app.rerender(); };
-
-    container.querySelectorAll('[data-select-building], [data-list-building]').forEach(el => {
-      el.addEventListener('click', () => {
-        selectedBuildingId = el.dataset.selectBuilding || el.dataset.listBuilding;
-        step = 'building3d';
-        app.rerender();
-      });
-    });
+    const clr = container.querySelector('#aerial-clear');
+    if (clr) clr.onclick = () => { mapSearch = ''; app.rerender(); };
   }
 
-  // STEP 3: 3D BUILDING (10 FLOORS x 5 APTS, FLOOR HOVER HIGHLIGHT)
-  function renderBuilding3D(container, building, app) {
-    container.innerHTML = `
-      ${renderStepper(building, null, null)}
+  // =========================================================================
+  // SCREEN 3: PHOTOREALISTIC 10-STORY FACADE (UNIFIED TOP FLOOR + ROOF CROWN!)
+  // =========================================================================
+  function renderBuildingFacade(container, building, state, app) {
+    if (hoveredFloor > building.floorsCount) hoveredFloor = building.floorsCount;
 
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h3>🏢 ${building.name} — 3D-выбор этажа</h3>
-            <p style="font-size:12.5px;color:var(--text-muted);">📍 ${building.address} · ${building.floorsCount} этажей · по 5 квартир на этаже · Проведите мышкой по этажам и нажмите на нужный</p>
+    container.innerHTML = `
+      <div class="cinematic-viewport">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          ${renderBreadcrumbs(building, null, null)}
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span style="font-size:12.5px;color:#cbd5e1;">📍 ${building.address}</span>
+            <button class="btn btn-glass btn-sm" id="b-back-map">← Назад к генплану</button>
           </div>
-          <button class="btn btn-secondary btn-sm" id="b3d-back-map">← Назад к карте</button>
         </div>
 
-        <div class="card-body">
-          <div class="grid-main-side">
-            <div class="visual-stage" id="stage-3d">
-              ${Visuals.render3DBuilding(building)}
-            </div>
+        <div class="stage-with-dock">
+          <div class="photo-stage-frame">
+            ${Visuals.renderPhotorealBuilding(building, state.lighting, hoveredFloor)}
 
-            <div style="display:flex;flex-direction:column;gap:16px;">
-              <div class="hover-info-panel" id="floor-hover-card">
-                <span class="badge badge-gold" style="width:fit-content;">✨ Наведите мышь на любой этаж 3D-дома</span>
-                <h3 id="fh-title">Этаж 5 · Дом №${building.number}</h3>
-                <p id="fh-stats" style="color:var(--text-secondary);font-size:13.5px;">Выберите этаж на 3D-модели слева или из быстрого списка ниже, чтобы открыть вид сверху на 5 квартир.</p>
-                <div id="fh-apts-preview" style="display:flex;flex-direction:column;gap:6px;"></div>
-                <button class="btn btn-gold" id="fh-open-btn" data-open-floor="5">📐 Открыть план 5-го этажа (Вид сверху) →</button>
-              </div>
-
-              <div class="card">
-                <div class="card-header"><h4>Быстрый выбор этажа (1–${building.floorsCount})</h4></div>
-                <div class="card-body" style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;">
-                  ${Array.from({ length: building.floorsCount }, (_, i) => building.floorsCount - i).map(f => {
-                    const free = building.apartments.filter(a => a.floor === f && a.status === 'available').length;
-                    return `
-                      <button class="btn ${free > 0 ? 'btn-secondary' : 'btn-ghost'} btn-sm" data-pick-floor="${f}" style="flex-direction:column;gap:2px;padding:8px 4px;">
-                        <strong>${f} эт.</strong>
-                        <span style="font-size:10px;color:${free > 0 ? 'var(--emerald)' : 'var(--text-muted)'};">${free}/5</span>
-                      </button>
-                    `;
-                  }).join('')}
-                </div>
-              </div>
+            <div class="hud-top-left">
+              <span class="badge badge-gold" style="background:rgba(8,14,23,0.84);padding:7px 14px;font-size:12px;">
+                ✨ Наведите на этаж (${building.floorsCount}-й этаж выделяется вместе с крышей)
+              </span>
             </div>
           </div>
+
+          <aside class="glass-panel hud-side-dock" id="facade-floor-card"></aside>
         </div>
       </div>
     `;
 
-    bindStepper(container, app);
-    container.querySelector('#b3d-back-map').onclick = () => { goTo('map'); app.rerender(); };
+    bindBreadcrumbs(container, app);
+    container.querySelector('#b-back-map').onclick = () => { goTo('map'); app.rerender(); };
 
-    const updateHoverInfo = (floorNum) => {
-      const fApts = building.apartments.filter(a => a.floor === floorNum);
+    const floorCard = container.querySelector('#facade-floor-card');
+    const dot = container.querySelector('#floor-connector-dot');
+    const line = container.querySelector('#floor-connector-line');
+
+    const updateFloorHUD = (fNum) => {
+      hoveredFloor = fNum;
+      const geom = Visuals.getFloorGeometry(fNum, building.floorsCount);
+      if (dot && line) {
+        dot.setAttribute('cy', geom.cy);
+        line.setAttribute('y1', geom.cy);
+      }
+
+      container.querySelectorAll('[data-floor-band]').forEach(g => {
+        const gf = Number(g.getAttribute('data-floor-band'));
+        const active = gf === fNum;
+        g.classList.toggle('active', active);
+        const rect = g.querySelector('rect');
+        const txt = g.querySelector('text');
+        if (rect && txt) {
+          rect.setAttribute('fill', active ? '#f2c96b' : 'rgba(8,14,23,0.74)');
+          txt.setAttribute('fill', active ? '#09101a' : '#f8fafc');
+        }
+      });
+
+      const fApts = building.apartments.filter(a => a.floor === fNum);
       const free = fApts.filter(a => a.status === 'available');
+      const res = fApts.filter(a => a.status === 'reserved').length;
       const sold = fApts.filter(a => a.status === 'sold').length;
       const minP = free.length ? Math.min(...free.map(a => a.price)) : null;
 
-      container.querySelector('#fh-title').textContent = `Этаж ${floorNum} · Дом №${building.number}`;
-      container.querySelector('#fh-stats').innerHTML = `
-        Свободно: <strong style="color:var(--emerald);">${free.length} из 5 кв.</strong> · Куплено: <strong>${sold}</strong>
-        ${minP ? `<br>Минимальная цена на этаже: <strong>${Visuals.fmtMln(minP)}</strong>` : '<br>На этом этаже все квартиры проданы или в брони.'}
-      `;
-      container.querySelector('#fh-apts-preview').innerHTML = fApts.map(a => `
-        <div style="display:flex;justify-content:space-between;font-size:12.5px;padding:6px 10px;border-radius:8px;background:var(--surface-muted);">
-          <span><strong>Кв. №${a.number}</strong> · ${a.rooms}-комн · ${a.area} м²</span>
-          <strong style="color:${a.status === 'available' ? 'var(--emerald)' : a.status === 'reserved' ? 'var(--amber)' : 'var(--danger)'};">
-            ${a.status === 'available' ? Visuals.fmtMln(a.price) : a.status === 'reserved' ? 'Бронь' : 'Уже куплена'}
-          </strong>
+      floorCard.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:baseline;">
+          <span class="editorial-eyebrow" style="margin:0;">ДОМ №${building.number} · ${fNum === building.floorsCount ? 'ВЕРХНИЙ ЭТАЖ' : 'УРОВЕНЬ'}</span>
+          <span class="badge badge-emerald">${free.length} из 5 свободно</span>
         </div>
-      `).join('');
-      const openBtn = container.querySelector('#fh-open-btn');
-      openBtn.textContent = `📐 Открыть план ${floorNum}-го этажа (Вид сверху) →`;
-      openBtn.dataset.openFloor = floorNum;
+        <div style="display:flex;align-items:baseline;gap:12px;">
+          <span class="serif-title" style="font-size:48px;line-height:0.95;color:var(--gold-bright);">${String(fNum).padStart(2, '0')}</span>
+          <span style="font-size:15px;color:#e2e8f0;font-weight:600;">этаж ${fNum === building.floorsCount ? '(с панорамным карнизом)' : ''}</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11.5px;">
+          <span class="badge badge-emerald">Свободно: ${free.length}</span>
+          <span class="badge badge-amber">Бронь: ${res}</span>
+          <span class="badge badge-danger">Куплено: ${sold}</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          ${fApts.map(a => `
+            <div style="display:flex;justify-content:space-between;font-size:12px;padding:6px 10px;border-radius:9px;background:rgba(255,255,255,0.06);">
+              <span>Кв. №${a.number} · ${a.rooms}к · ${a.area} м²</span>
+              <strong style="color:${a.status === 'available' ? '#34d399' : a.status === 'reserved' ? '#fbbf24' : '#f87171'};">
+                ${a.status === 'available' ? Visuals.fmtMln(a.price) : a.status === 'reserved' ? 'Бронь' : 'Уже куплена'}
+              </strong>
+            </div>
+          `).join('')}
+        </div>
+        ${minP ? `<div style="font-size:12.5px;color:#cbd5e1;">Цены на этаже: <strong style="color:var(--gold-bright);font-size:15px;">от ${Visuals.fmtMln(minP)}</strong></div>` : ''}
+        <button class="btn btn-gold" id="btn-fly-floor" style="width:100%;">
+          📐 Влететь на ${fNum}-й этаж (3D-план) →
+        </button>
+      `;
+
+      floorCard.querySelector('#btn-fly-floor').onclick = () => triggerFloorFlyIn(fNum, geom.zoomY);
     };
 
-    updateHoverInfo(5);
-
-    container.querySelectorAll('[data-floor-3d]').forEach(g => {
-      const f = Number(g.getAttribute('data-floor-3d'));
-      g.addEventListener('mouseenter', () => updateHoverInfo(f));
-      g.addEventListener('click', () => {
-        selectedFloor = f;
+    const triggerFloorFlyIn = (fNum, zoomY) => {
+      const layer = container.querySelector('#building-zoom-layer');
+      flyIntoTarget(layer, 50, zoomY, () => {
+        selectedFloor = fNum;
         step = 'floor';
         app.rerender();
       });
-    });
+    };
 
-    container.querySelectorAll('[data-pick-floor]').forEach(btn => {
-      const f = Number(btn.getAttribute('data-pick-floor'));
-      btn.addEventListener('mouseenter', () => {
-        updateHoverInfo(f);
-        container.querySelectorAll('[data-floor-3d]').forEach(g => g.classList.toggle('hovered', Number(g.getAttribute('data-floor-3d')) === f));
-      });
-      btn.addEventListener('mouseleave', () => {
-        container.querySelectorAll('[data-floor-3d]').forEach(g => g.classList.remove('hovered'));
-      });
-      btn.addEventListener('click', () => {
-        selectedFloor = f;
-        step = 'floor';
-        app.rerender();
-      });
-    });
+    updateFloorHUD(hoveredFloor);
 
-    container.querySelector('#fh-open-btn').addEventListener('click', (e) => {
-      selectedFloor = Number(e.currentTarget.dataset.openFloor);
-      step = 'floor';
-      app.rerender();
+    container.querySelectorAll('[data-floor-band]').forEach(g => {
+      const f = Number(g.getAttribute('data-floor-band'));
+      const zy = Number(g.getAttribute('data-zoom-y')) || 50;
+      g.addEventListener('mouseenter', () => updateFloorHUD(f));
+      g.addEventListener('click', () => triggerFloorFlyIn(f, zy));
     });
   }
 
-  // STEP 4: TOP-DOWN FLOOR PLAN (5 APTS WITH PRICES / "УЖЕ КУПЛЕНА" & HOVER HIGHLIGHT)
-  function renderFloorPlan(container, building, floorNum, app) {
+  // =========================================================================
+  // SCREEN 4: PHOTOREALISTIC 3D FURNISHED CUTAWAY FLOOR PLAN (5 APARTMENTS)
+  // =========================================================================
+  function renderFloorCutaway(container, building, floorNum, app) {
     const fApts = building.apartments.filter(a => a.floor === floorNum).sort((a, b) => a.indexOnFloor - b.indexOnFloor);
+    const defaultApt = fApts.find(a => a.status === 'available') || fApts[0];
 
     container.innerHTML = `
-      ${renderStepper(building, floorNum, null)}
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h3>📐 План ${floorNum}-го этажа (Вид сверху) · Дом №${building.number}</h3>
-            <p style="font-size:12.5px;color:var(--text-muted);">Наведите на любую квартиру для подсветки — нажмите, чтобы посмотреть фото, описание и район</p>
-          </div>
+      <div class="cinematic-viewport">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          ${renderBreadcrumbs(building, floorNum, null)}
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <button class="btn btn-secondary btn-sm" id="floor-prev" ${floorNum <= 1 ? 'disabled' : ''}>← ${floorNum - 1} этаж</button>
-            <span class="badge badge-gold">Этаж ${floorNum} / ${building.floorsCount}</span>
-            <button class="btn btn-secondary btn-sm" id="floor-next" ${floorNum >= building.floorsCount ? 'disabled' : ''}>${floorNum + 1} этаж →</button>
-            <button class="btn btn-obsidian btn-sm" id="floor-back-3d">🏢 Назад к 3D-дому</button>
+            <button class="btn btn-glass btn-sm" id="fl-prev" ${floorNum <= 1 ? 'disabled' : ''}>← ${floorNum - 1} эт.</button>
+            <span class="badge badge-gold" style="padding:7px 14px;">Этаж ${floorNum} из ${building.floorsCount}</span>
+            <button class="btn btn-glass btn-sm" id="fl-next" ${floorNum >= building.floorsCount ? 'disabled' : ''}>${floorNum + 1} эт. →</button>
+            <button class="btn btn-glass btn-sm" id="fl-back-b">🏢 К фасаду дома</button>
           </div>
         </div>
 
-        <div class="card-body">
-          <div class="grid-main-side">
-            <div class="visual-stage">
-              ${Visuals.renderFloorPlanTopDown(building, floorNum)}
-            </div>
+        <div class="stage-with-dock">
+          <div class="photo-stage-frame">
+            ${Visuals.renderPhotorealFloorCutaway(building, floorNum, defaultApt?.id)}
 
-            <div style="display:flex;flex-direction:column;gap:12px;">
-              <div class="hover-info-panel" id="apt-hover-box">
-                <span class="badge badge-gold" style="width:fit-content;">👆 Квартиры на ${floorNum}-м этаже</span>
-                <p style="font-size:13px;color:var(--text-secondary);">Наведите курсор на квартиру на плане слева или выберите её из списка ниже:</p>
-              </div>
-
-              ${fApts.map(a => `
-                <div style="background:var(--surface);border:1.5px solid ${a.status === 'available' ? 'rgba(5,150,105,0.4)' : a.status === 'reserved' ? 'rgba(217,119,6,0.45)' : 'var(--border)'};border-radius:14px;padding:13px 15px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:10px;transition:all 0.18s;" data-open-apt="${a.id}">
-                  <div>
-                    <strong style="font-size:15px;">Кв. №${a.number}</strong>
-                    <div style="font-size:12.5px;color:var(--text-muted);">${a.rooms}-комн · ${a.area} м² · Кухня ${a.kitchenArea} м²</div>
-                  </div>
-                  <div style="text-align:right;">
-                    ${a.status === 'available'
-                      ? `<div style="font-weight:800;color:var(--emerald);font-size:14.5px;">${Visuals.fmtMln(a.price)}</div><span style="font-size:11px;color:var(--text-muted);">Свободна →</span>`
-                      : a.status === 'reserved'
-                        ? `<span class="badge badge-amber">Забронирована</span>`
-                        : `<span class="badge badge-danger">Уже куплена</span>`
-                    }
-                  </div>
-                </div>
-              `).join('')}
+            <div class="hud-top-left">
+              <span class="badge badge-gold" style="background:rgba(8,14,23,0.85);padding:7px 14px;font-size:12px;">
+                🛋️ 3D-разрез ${floorNum}-го этажа · Нажмите на квартиру для осмотра комнат
+              </span>
             </div>
           </div>
+
+          <aside class="glass-panel hud-side-dock" id="cutaway-apt-card"></aside>
         </div>
       </div>
     `;
 
-    bindStepper(container, app);
-    container.querySelector('#floor-back-3d').onclick = () => { goTo('building3d'); app.rerender(); };
-    const prevBtn = container.querySelector('#floor-prev');
-    const nextBtn = container.querySelector('#floor-next');
-    if (prevBtn) prevBtn.onclick = () => { selectedFloor = Math.max(1, floorNum - 1); app.rerender(); };
-    if (nextBtn) nextBtn.onclick = () => { selectedFloor = Math.min(building.floorsCount, floorNum + 1); app.rerender(); };
+    bindBreadcrumbs(container, app);
+    container.querySelector('#fl-back-b').onclick = () => { goTo('building3d'); app.rerender(); };
+    const prev = container.querySelector('#fl-prev');
+    const next = container.querySelector('#fl-next');
+    if (prev) prev.onclick = () => { selectedFloor = Math.max(1, floorNum - 1); app.rerender(); };
+    if (next) next.onclick = () => { selectedFloor = Math.min(building.floorsCount, floorNum + 1); app.rerender(); };
 
-    const hoverBox = container.querySelector('#apt-hover-box');
-    const showAptHover = (apt) => {
-      hoverBox.innerHTML = `
+    const aptCard = container.querySelector('#cutaway-apt-card');
+    const showAptCard = (apt, zx = 50, zy = 50) => {
+      if (!apt) return;
+      const isAvail = apt.status === 'available';
+      const isRes = apt.status === 'reserved';
+      aptCard.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong style="font-size:16px;">Квартира №${apt.number}</strong>
-          <span class="badge ${apt.status === 'available' ? 'badge-emerald' : apt.status === 'reserved' ? 'badge-amber' : 'badge-danger'}">
-            ${apt.status === 'available' ? 'Свободна' : apt.status === 'reserved' ? 'Бронь' : 'Уже куплена'}
+          <span class="badge badge-gold">КВАРТИРА №${apt.number}</span>
+          <span class="badge ${isAvail ? 'badge-emerald' : isRes ? 'badge-amber' : 'badge-danger'}">
+            ${isAvail ? 'Свободна' : isRes ? 'В брони' : 'Уже куплена'}
           </span>
         </div>
-        <div style="font-size:13px;color:var(--text-secondary);">
-          ${apt.rooms}-комнатная · Общая: <strong>${apt.area} м²</strong> · Кухня: <strong>${apt.kitchenArea} м²</strong> · Потолки ${apt.ceilingHeight} м
+        <h3 class="serif-title" style="font-size:30px;color:#fff;line-height:1.1;">
+          ${apt.rooms}-комнатная · ${apt.area} м²
+        </h3>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;">
+          <div style="background:rgba(255,255,255,0.06);padding:8px 10px;border-radius:10px;">Жилая: <strong>${apt.livingArea} м²</strong></div>
+          <div style="background:rgba(255,255,255,0.06);padding:8px 10px;border-radius:10px;">Кухня: <strong>${apt.kitchenArea} м²</strong></div>
+          <div style="background:rgba(255,255,255,0.06);padding:8px 10px;border-radius:10px;">Потолки: <strong>${apt.ceilingHeight} м</strong></div>
+          <div style="background:rgba(255,255,255,0.06);padding:8px 10px;border-radius:10px;">Этаж: <strong>${apt.floor} / ${building.floorsCount}</strong></div>
         </div>
-        <div style="font-size:18px;font-weight:800;color:var(--obsidian);">
-          ${apt.status === 'sold' ? 'Уже куплена' : AisaStore.fmtSum(apt.price)}
+        <div style="padding-top:10px;border-top:1px solid rgba(255,255,255,0.12);">
+          <div style="font-size:11.5px;color:#94a3b8;">Стоимость резиденции</div>
+          <strong style="font-size:21px;color:${apt.status === 'sold' ? '#f87171' : 'var(--gold-bright)'};">
+            ${apt.status === 'sold' ? 'Уже куплена' : AisaStore.fmtSum(apt.price)}
+          </strong>
         </div>
+        <button class="btn btn-gold" id="btn-enter-apt" style="width:100%;">
+          🚪 Войти внутрь квартиры →
+        </button>
       `;
+      aptCard.querySelector('#btn-enter-apt').onclick = () => triggerAptFlyIn(apt.id, zx, zy);
     };
 
-    container.querySelectorAll('[data-select-apt], [data-open-apt]').forEach(el => {
-      const id = el.dataset.selectApt || el.dataset.openApt;
-      const apt = fApts.find(x => x.id === id);
-      if (apt) el.addEventListener('mouseenter', () => showAptHover(apt));
-      el.addEventListener('click', () => {
-        selectedAptId = id;
+    const triggerAptFlyIn = (aptId, zx, zy) => {
+      const layer = container.querySelector('#floor-zoom-layer');
+      flyIntoTarget(layer, zx, zy, () => {
+        selectedAptId = aptId;
+        activeRoomIdx = 0;
         step = 'apartment';
+        window.scrollTo({ top: 0, behavior: 'smooth' });
         app.rerender();
       });
+    };
+
+    showAptCard(defaultApt, 42.5, 32.5);
+
+    container.querySelectorAll('[data-cutaway-apt]').forEach(g => {
+      const id = g.getAttribute('data-cutaway-apt');
+      const apt = fApts.find(x => x.id === id);
+      const zx = Number(g.getAttribute('data-zoom-x')) || 50;
+      const zy = Number(g.getAttribute('data-zoom-y')) || 50;
+      g.addEventListener('mouseenter', () => {
+        container.querySelectorAll('[data-cutaway-apt]').forEach(el => el.classList.toggle('active', el === g));
+        showAptCard(apt, zx, zy);
+      });
+      g.addEventListener('click', () => triggerAptFlyIn(id, zx, zy));
     });
   }
 
-  // STEP 5: FULL APARTMENT DETAIL + PHOTOS + DISTRICT/INFRASTRUCTURE + BUY & CONTACT SELLER
-  function renderApartmentDetail(container, building, apt, state, app) {
+  // =========================================================================
+  // SCREEN 5: PHOTOREALISTIC INTERIOR WALKTHROUGH + FERGANA DISTRICT + BUY
+  // =========================================================================
+  function renderApartmentSuite(container, building, apt, state, app) {
+    if (activeRoomIdx >= apt.photos.length) activeRoomIdx = 0;
+    const activePhoto = apt.photos[activeRoomIdx] || apt.photos[0];
     const downPayment = Math.round(apt.price * (downPct / 100));
     const monthly = Math.round((apt.price - downPayment) / months);
     const isSold = apt.status === 'sold';
     const isRes = apt.status === 'reserved';
 
     container.innerHTML = `
-      ${renderStepper(building, apt.floor, apt)}
+      <div class="cinematic-viewport">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          ${renderBreadcrumbs(building, apt.floor, apt)}
+          <button class="btn btn-glass btn-sm" id="suite-back-floor">← Назад к 3D-плану ${apt.floor} этажа</button>
+        </div>
 
-      <div class="grid-main-side">
-        <!-- Left: Photos & Specs & Infrastructure -->
-        <div style="display:flex;flex-direction:column;gap:18px;">
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <span class="badge badge-gold">Дом №${building.number} · Этаж ${apt.floor}</span>
-                  <span class="badge ${isSold ? 'badge-danger' : isRes ? 'badge-amber' : 'badge-emerald'}">
-                    ${isSold ? '✕ Уже куплена' : isRes ? '⏳ Забронирована' : '✓ Свободна к покупке'}
-                  </span>
-                </div>
-                <h2 style="font-size:22px;margin-top:6px;">Квартира №${apt.number} · ${apt.rooms}-комнатная (${apt.area} м²)</h2>
-                <p style="font-size:13px;color:var(--text-muted);">${building.name} · 📍 ${building.address}</p>
-              </div>
-              <button class="btn btn-secondary btn-sm" id="apt-back-floor">← Назад к плану этажа</button>
-            </div>
-            <div class="card-body" style="display:flex;flex-direction:column;gap:18px;">
-              <!-- Photos -->
-              <div>
-                <h4 style="margin-bottom:10px;">📸 Снимки квартиры (${apt.photos.length})</h4>
-                <div class="photo-gallery">
-                  ${apt.photos.map((p, idx) => `
-                    <div class="photo-card" data-apt-photo="${idx}">
-                      <img src="${p.url}" alt="${p.caption}">
-                      <div class="photo-card-cap">${p.caption}</div>
-                    </div>
-                  `).join('')}
-                </div>
-              </div>
+        <!-- Full-Bleed Interior Walkthrough Stage (SAMAR + THE AURELLE HUD) -->
+        <div class="room-tour-hero">
+          <img src="${activePhoto.url}" alt="${activePhoto.caption}" id="suite-main-img">
+          <div class="room-tour-scrim"></div>
 
-              <!-- Key Specs -->
-              <div class="grid-4" style="grid-template-columns:repeat(4,1fr);">
-                <div style="background:var(--surface-muted);padding:12px;border-radius:12px;border:1px solid var(--border);">
-                  <div style="font-size:11.5px;color:var(--text-muted);">Общая площадь</div>
-                  <strong style="font-size:16px;">${apt.area} м²</strong>
-                </div>
-                <div style="background:var(--surface-muted);padding:12px;border-radius:12px;border:1px solid var(--border);">
-                  <div style="font-size:11.5px;color:var(--text-muted);">Жилая / Кухня</div>
-                  <strong style="font-size:16px;">${apt.livingArea} / ${apt.kitchenArea} м²</strong>
-                </div>
-                <div style="background:var(--surface-muted);padding:12px;border-radius:12px;border:1px solid var(--border);">
-                  <div style="font-size:11.5px;color:var(--text-muted);">Потолки / Отделка</div>
-                  <strong style="font-size:14px;">${apt.ceilingHeight} м</strong>
-                </div>
-                <div style="background:var(--surface-muted);padding:12px;border-radius:12px;border:1px solid var(--border);">
-                  <div style="font-size:11.5px;color:var(--text-muted);">Цена за м²</div>
-                  <strong style="font-size:14.5px;">${Visuals.fmtMln(apt.pricePerM2)}</strong>
-                </div>
-              </div>
-
-              <div>
-                <h4 style="margin-bottom:6px;">📝 Описание квартиры</h4>
-                <p style="color:var(--text-secondary);line-height:1.65;">${apt.description}</p>
-                <div style="margin-top:8px;font-size:13px;color:var(--text-muted);">Отделка: <strong>${apt.finish}</strong> · Срок сдачи дома: <strong>${building.delivery}</strong></div>
-              </div>
-            </div>
+          <div class="hud-top-left">
+            <span class="badge badge-gold" style="background:rgba(8,14,23,0.82);padding:6px 13px;">
+              ДОМ №${building.number} · ЭТАЖ ${apt.floor} · КВ. №${apt.number}
+            </span>
+            <span class="badge ${isSold ? 'badge-danger' : isRes ? 'badge-amber' : 'badge-emerald'}" style="background:rgba(8,14,23,0.82);padding:6px 13px;">
+              ${isSold ? '✕ Уже куплена' : isRes ? '⏳ Забронирована' : '✓ Свободна к покупке'}
+            </span>
           </div>
 
-          <!-- District & Infrastructure (Маршрутки, Больницы, Школы + их фото!) -->
-          <div class="card">
-            <div class="card-header">
-              <div>
-                <h3>🌆 О доме, районе и ближайших объектах</h3>
-                <p style="font-size:12.5px;color:var(--text-muted);margin-top:2px;">${building.districtDesc}</p>
+          <div class="hud-top-right">
+            <button class="btn btn-glass btn-sm" id="suite-fullscreen">🔍 На весь экран</button>
+          </div>
+
+          <div class="hud-bottom-left">
+            <div class="editorial-eyebrow" style="margin-bottom:4px;">ИНТЕРЬЕРНЫЙ ТУР · ${apt.rooms}-КОМНАТНАЯ РЕЗИДЕНЦИЯ (${apt.area} М²)</div>
+            <h2 class="serif-title" style="font-size:clamp(26px,3.4vw,42px);color:#fff;line-height:1.08;">
+              ${activePhoto.caption}
+            </h2>
+          </div>
+
+          <div class="room-switcher-bar desktop-room-bar">
+            ${apt.photos.map((p, idx) => `
+              <button class="btn ${idx === activeRoomIdx ? 'btn-gold' : 'btn-glass'} btn-sm" data-room-idx="${idx}">
+                ${idx === 0 ? '🛋️ Гостиная' : idx === 1 ? '🍽️ Кухня' : idx === 2 ? '🛏️ Спальня' : `📐 План / Фото ${idx + 1}`}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="mobile-room-bar">
+          ${apt.photos.map((p, idx) => `
+            <button class="btn ${idx === activeRoomIdx ? 'btn-gold' : 'btn-glass'} btn-sm" data-room-idx="${idx}">
+              ${idx === 0 ? '🛋️ Гостиная' : idx === 1 ? '🍽️ Кухня' : idx === 2 ? '🛏️ Спальня' : `📐 План`}
+            </button>
+          `).join('')}
+        </div>
+
+        <!-- Specs + District Infrastructure + Sticky Installment & Purchase -->
+        <div class="dark-detail-grid" style="margin-top:6px;">
+          <div style="display:flex;flex-direction:column;gap:20px;">
+            <div class="dark-card">
+              <div class="editorial-eyebrow">ХАРАКТЕРИСТИКИ РЕЗИДЕНЦИИ №${apt.number}</div>
+              <h3 class="serif-title" style="font-size:30px;color:#fff;margin-bottom:14px;">Пространство, свет и комфорт</h3>
+              <div class="grid-4" style="margin-bottom:16px;">
+                <div style="background:rgba(255,255,255,0.05);padding:13px;border-radius:14px;border:1px solid rgba(255,255,255,0.08);">
+                  <div style="font-size:11.5px;color:#94a3b8;">Общая площадь</div>
+                  <strong style="font-size:18px;color:var(--gold-bright);">${apt.area} м²</strong>
+                </div>
+                <div style="background:rgba(255,255,255,0.05);padding:13px;border-radius:14px;border:1px solid rgba(255,255,255,0.08);">
+                  <div style="font-size:11.5px;color:#94a3b8;">Жилая / Кухня</div>
+                  <strong style="font-size:18px;color:#fff;">${apt.livingArea} / ${apt.kitchenArea} м²</strong>
+                </div>
+                <div style="background:rgba(255,255,255,0.05);padding:13px;border-radius:14px;border:1px solid rgba(255,255,255,0.08);">
+                  <div style="font-size:11.5px;color:#94a3b8;">Высота потолков</div>
+                  <strong style="font-size:18px;color:#fff;">${apt.ceilingHeight} м</strong>
+                </div>
+                <div style="background:rgba(255,255,255,0.05);padding:13px;border-radius:14px;border:1px solid rgba(255,255,255,0.08);">
+                  <div style="font-size:11.5px;color:#94a3b8;">Цена за м²</div>
+                  <strong style="font-size:16px;color:#fff;">${Visuals.fmtMln(apt.pricePerM2)}</strong>
+                </div>
               </div>
-              <span class="badge badge-info">${building.infrastructure.length} объектов рядом</span>
+              <p style="color:#cbd5e1;line-height:1.7;font-size:14.5px;">${apt.description}</p>
+              <div style="margin-top:12px;font-size:13px;color:#94a3b8;">
+                Отделка: <strong style="color:#fff;">${apt.finish}</strong> · Адрес: <strong style="color:#fff;">${building.address}</strong> · Сдача: <strong style="color:var(--gold-bright);">${building.delivery}</strong>
+              </div>
             </div>
-            <div class="card-body">
+
+            <!-- District & Nearby Objects with Real Fergana Photos -->
+            <div class="dark-card">
+              <div class="editorial-eyebrow">ЛОКАЦИЯ И ОКРУЖЕНИЕ · ФЕРГАНА</div>
+              <h3 class="serif-title" style="font-size:30px;color:#fff;margin-bottom:6px;">Всё важное — в нескольких минутах пешком</h3>
+              <p style="color:#94a3b8;font-size:13.5px;margin-bottom:18px;">${building.districtDesc}</p>
+
               <div class="infra-grid">
                 ${building.infrastructure.map((inf, idx) => `
                   <div class="infra-card">
-                    <img src="${inf.photo}" alt="${inf.name}" data-infra-photo="${idx}">
+                    <img src="${inf.photo}" alt="${inf.name}" data-suite-infra="${idx}">
                     <div class="infra-card-body">
                       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
                         <span class="badge badge-gold">${inf.type}</span>
-                        <span style="font-size:11.5px;font-weight:700;color:var(--emerald);">${inf.distance}</span>
+                        <span style="font-size:12px;font-weight:700;color:#34d399;">${inf.distance}</span>
                       </div>
-                      <strong style="font-size:14px;display:block;margin-bottom:4px;">${inf.name}</strong>
-                      <p style="font-size:12.5px;color:var(--text-secondary);line-height:1.45;">${inf.description}</p>
+                      <strong style="font-size:14.5px;color:#fff;display:block;margin-bottom:4px;">${inf.name}</strong>
+                      <p style="font-size:12.5px;color:#94a3b8;line-height:1.5;">${inf.description}</p>
                     </div>
                   </div>
                 `).join('')}
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- Right Sticky Buy / Contact / Installment Card -->
-        <div class="card" style="position:sticky;top:84px;">
-          <div class="card-header" style="background:var(--obsidian);color:#fff;">
+          <!-- Sticky Glass Purchase & Installment Card -->
+          <div class="glass-panel" style="position:sticky;top:88px;padding:24px;display:flex;flex-direction:column;gap:16px;">
             <div>
-              <div style="font-size:12px;color:#cbd5e1;">Стоимость квартиры №${apt.number}</div>
-              <div style="font-family:var(--font-display);font-size:24px;font-weight:800;color:var(--gold-bright);margin-top:2px;">
+              <div style="font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:0.1em;">Стоимость квартиры №${apt.number}</div>
+              <div class="serif-title" style="font-size:38px;color:${isSold ? '#f87171' : 'var(--gold-bright)'};line-height:1.1;margin-top:4px;">
                 ${isSold ? 'Уже куплена' : AisaStore.fmtSum(apt.price)}
               </div>
             </div>
-          </div>
-          <div class="card-body" style="display:flex;flex-direction:column;gap:14px;">
+
             ${!isSold ? `
-              <div style="background:var(--surface-muted);padding:14px;border-radius:13px;border:1px solid var(--border);display:flex;flex-direction:column;gap:10px;">
-                <strong style="font-size:13.5px;">🧮 Калькулятор рассрочки 0%</strong>
+              <div style="background:rgba(255,255,255,0.05);padding:16px;border-radius:16px;border:1px solid rgba(255,255,255,0.1);display:flex;flex-direction:column;gap:12px;">
+                <strong style="font-size:13.5px;color:#fff;">🧮 Персональный расчёт рассрочки 0%</strong>
                 <div>
-                  <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
-                    <span>Первоначальный взнос: <strong>${downPct}%</strong></span>
-                    <strong>${Visuals.fmtMln(downPayment)}</strong>
+                  <div style="display:flex;justify-content:space-between;font-size:12.5px;color:#cbd5e1;margin-bottom:6px;">
+                    <span>Первый взнос: <strong style="color:#fff;">${downPct}%</strong></span>
+                    <strong style="color:var(--gold-bright);">${Visuals.fmtMln(downPayment)}</strong>
                   </div>
-                  <input type="range" id="calc-down" min="20" max="70" step="10" value="${downPct}" style="width:100%;accent-color:var(--gold);">
+                  <input type="range" id="calc-down" min="20" max="70" step="10" value="${downPct}" style="width:100%;accent-color:#f2c96b;">
                 </div>
                 <div style="display:flex;gap:6px;">
                   ${[12, 24, 36].map(m => `
-                    <button type="button" class="btn btn-sm ${months === m ? 'btn-obsidian' : 'btn-secondary'}" style="flex:1;" data-calc-m="${m}">${m} мес</button>
+                    <button type="button" class="btn btn-sm ${months === m ? 'btn-gold' : 'btn-dark-ghost'}" style="flex:1;" data-calc-m="${m}">${m} мес</button>
                   `).join('')}
                 </div>
-                <div style="display:flex;justify-content:space-between;align-items:center;padding-top:8px;border-top:1px solid var(--border);">
-                  <span style="font-size:12.5px;color:var(--text-muted);">Ежемесячный платёж:</span>
-                  <strong style="font-size:16px;color:var(--emerald);">${AisaStore.fmtSum(monthly)}</strong>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;padding-top:10px;border-top:1px solid rgba(255,255,255,0.1);">
+                  <span style="font-size:12.5px;color:#94a3b8;">Ежемесячно:</span>
+                  <strong style="font-size:18px;color:#34d399;">${AisaStore.fmtSum(monthly)}</strong>
                 </div>
               </div>
 
               <button class="btn btn-gold btn-xl" id="btn-buy-apt" style="width:100%;">
-                🔑 ${isRes ? 'Оставить заявку (в очереди)' : 'Купить / Забронировать'}
+                🔑 ${isRes ? 'Оставить заявку в лист ожидания' : 'Купить / Забронировать онлайн'}
               </button>
             ` : `
-              <div style="padding:14px;border-radius:12px;background:var(--danger-soft);color:var(--danger);font-weight:600;text-align:center;">
-                Эта квартира уже куплена. Выберите другую свободную квартиру на этаже или оставьте заявку продавцу на похожий вариант.
+              <div style="padding:14px;border-radius:14px;background:rgba(239,68,68,0.16);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:13px;text-align:center;">
+                Эта резиденция уже продана. Выберите соседнюю свободную квартиру на этаже или запросите подбор у менеджера.
               </div>
             `}
 
-            <button class="btn btn-obsidian btn-lg" id="btn-contact-seller" style="width:100%;">
-              📞 Связаться с продавцом
+            <button class="btn btn-glass btn-lg" id="btn-contact-seller" style="width:100%;">
+              💬 Написать в отдел продаж
             </button>
 
-            <a class="btn btn-secondary" href="tel:+998905550101" style="width:100%;">
-              📱 Позвонить в офис: +998 90 555 01 01
+            <a class="btn btn-dark-ghost" href="tel:+998905550101" style="width:100%;">
+              📞 Позвонить: +998 90 555 01 01
             </a>
-
-            <button class="btn btn-ghost btn-sm" id="btn-open-tg-apt" style="width:100%;">
-              ✈ Открыть подбор в Telegram-боте
-            </button>
           </div>
         </div>
       </div>
     `;
 
-    bindStepper(container, app);
-    container.querySelector('#apt-back-floor').onclick = () => { goTo('floor'); app.rerender(); };
+    bindBreadcrumbs(container, app);
+    container.querySelector('#suite-back-floor').onclick = () => { goTo('floor'); app.rerender(); };
 
-    container.querySelectorAll('[data-apt-photo]').forEach(el => {
-      el.addEventListener('click', () => app.openLightbox(apt.photos, Number(el.dataset.aptPhoto)));
+    container.querySelectorAll('[data-room-idx]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeRoomIdx = Number(btn.getAttribute('data-room-idx'));
+        app.rerender();
+      });
     });
-    container.querySelectorAll('[data-infra-photo]').forEach(el => {
+
+    container.querySelector('#suite-fullscreen').onclick = () => app.openLightbox(apt.photos, activeRoomIdx);
+    container.querySelectorAll('[data-suite-infra]').forEach(img => {
       const photos = building.infrastructure.map(i => ({ url: i.photo, caption: `${i.name} · ${i.distance}` }));
-      el.addEventListener('click', () => app.openLightbox(photos, Number(el.dataset.infraPhoto)));
+      img.addEventListener('click', () => app.openLightbox(photos, Number(img.getAttribute('data-suite-infra'))));
     });
 
     const calcDown = container.querySelector('#calc-down');
-    if (calcDown) {
-      calcDown.addEventListener('input', (e) => { downPct = Number(e.target.value); app.rerender(); });
-    }
+    if (calcDown) calcDown.addEventListener('input', (e) => { downPct = Number(e.target.value); app.rerender(); });
     container.querySelectorAll('[data-calc-m]').forEach(btn => {
-      btn.addEventListener('click', () => { months = Number(btn.dataset.calcM); app.rerender(); });
+      btn.addEventListener('click', () => { months = Number(btn.getAttribute('data-calc-m')); app.rerender(); });
     });
 
     const buyBtn = container.querySelector('#btn-buy-apt');
     if (buyBtn) buyBtn.onclick = () => openBuyModal(building, apt, state, app);
-
     container.querySelector('#btn-contact-seller').onclick = () => openSellerContactModal(building, apt, state, app);
-    container.querySelector('#btn-open-tg-apt').onclick = () => app.switchMode('tgbot');
   }
 
   function openBuyModal(building, apt, state, app) {
@@ -655,35 +718,35 @@ window.ClientPortal = (() => {
       <div class="modal-backdrop">
         <div class="modal-dialog">
           <div class="modal-header">
-            <h3>🔑 Покупка / Бронирование Кв. №${apt.number}</h3>
+            <h3>🔑 Бронирование резиденции №${apt.number}</h3>
             <button class="icon-btn" id="m-close">✕</button>
           </div>
           <form id="buy-apt-form">
             <div class="modal-body">
-              <div style="padding:12px 14px;border-radius:12px;background:var(--gold-soft);border:1px solid rgba(200,155,60,0.3);">
+              <div style="padding:13px 15px;border-radius:14px;background:#fef9ee;border:1px solid #f0d79a;">
                 <strong>${building.name} · Этаж ${apt.floor} · Кв. №${apt.number} (${apt.rooms}-комн, ${apt.area} м²)</strong>
-                <div style="font-size:15px;font-weight:800;margin-top:3px;">${AisaStore.fmtSum(apt.price)}</div>
+                <div style="font-size:16px;font-weight:800;margin-top:4px;color:#9a6e18;">${AisaStore.fmtSum(apt.price)}</div>
               </div>
               <div class="form-group">
                 <label class="form-label">Ваше ФИО *</label>
                 <input class="input" id="buy-name" value="${user ? user.name : ''}" placeholder="Например: Абдуллох Каримов" required>
               </div>
               <div class="form-group">
-                <label class="form-label">Телефон для связи *</label>
+                <label class="form-label">Номер телефона *</label>
                 <input class="input" id="buy-phone" value="${user ? user.phone : ''}" placeholder="+998 90 123 45 67" required>
               </div>
               <div class="form-group">
-                <label class="form-label">Способ покупки</label>
+                <label class="form-label">Условия оплаты</label>
                 <select class="select" id="buy-pay">
-                  <option>Рассрочка ${months} мес (взнос ${downPct}%)</option>
-                  <option>100% оплата (скидка 5%)</option>
-                  <option>Ипотека / Субсидия</option>
+                  <option>Рассрочка ${months} мес (первый взнос ${downPct}%)</option>
+                  <option>100% оплата (спецскидка 5%)</option>
+                  <option>Ипотека / Госсубсидия</option>
                 </select>
               </div>
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-secondary" id="m-cancel">Отмена</button>
-              <button type="submit" class="btn btn-gold">✓ Подтвердить бронь и отправить в отдел продаж</button>
+              <button type="submit" class="btn btn-gold">✓ Забронировать квартиру</button>
             </div>
           </form>
         </div>
@@ -700,7 +763,7 @@ window.ClientPortal = (() => {
       if (!state.currentUser) AisaStore.registerOrLogin({ name, phone, role: 'Клиент' });
       AisaStore.createPurchaseRequest({ aptId: apt.id, clientName: name, clientPhone: phone, paymentType: pay });
       close();
-      app.toast('Заявка принята!', `Кв. №${apt.number} забронирована. Менеджер отдела продаж свяжется с вами в течение 10 минут.`, 'success');
+      app.toast('Резиденция забронирована!', `Кв. №${apt.number} закреплена за вами. Заявка передана в Отдел продаж.`, 'success');
     });
   }
 
@@ -711,16 +774,16 @@ window.ClientPortal = (() => {
       <div class="modal-backdrop">
         <div class="modal-dialog">
           <div class="modal-header">
-            <h3>📞 Связаться с продавцом (Отдел продаж)</h3>
+            <h3>💬 Консультация с отделом продаж</h3>
             <button class="icon-btn" id="m-close">✕</button>
           </div>
           <form id="seller-chat-form">
             <div class="modal-body">
-              <div style="display:flex;gap:10px;align-items:center;padding:12px;border-radius:12px;background:var(--surface-muted);">
-                <div class="brand-emblem" style="width:42px;height:42px;">ДК</div>
+              <div style="display:flex;gap:12px;align-items:center;padding:12px;border-radius:14px;background:#f8fafc;border:1px solid #e2e8f0;">
+                <div class="brand-emblem" style="width:42px;height:42px;font-size:16px;">ДК</div>
                 <div>
-                  <strong>Дильноза Каримова · Отдел продаж Vodiy House</strong>
-                  <div style="font-size:12px;color:var(--emerald);">● Онлайн · +998 91 404 22 10</div>
+                  <strong>Дильноза Каримова · Персональный менеджер Vodiy House</strong>
+                  <div style="font-size:12px;color:#059669;">● Онлайн · +998 91 404 22 10</div>
                 </div>
               </div>
               <div class="form-group">
@@ -728,13 +791,13 @@ window.ClientPortal = (() => {
                 <input class="input" id="sc-name" value="${user ? user.name : ''}" placeholder="Как к вам обращаться?" required>
               </div>
               <div class="form-group">
-                <label class="form-label">Ваш вопрос по квартире №${apt.number}</label>
-                <textarea class="textarea" id="sc-text" required>Здравствуйте! Меня интересует Кв. №${apt.number} (${apt.rooms}-комн, ${apt.floor} этаж) в ${building.name}. Можно уточнить условия рассрочки и записаться на просмотр?</textarea>
+                <label class="form-label">Сообщение менеджеру</label>
+                <textarea class="textarea" id="sc-text" required>Здравствуйте! Интересует Кв. №${apt.number} (${apt.rooms}-комн, ${apt.floor} этаж) в ${building.name}. Хочу узнать подробнее о рассрочке и записаться на показ.</textarea>
               </div>
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-secondary" id="m-cancel">Закрыть</button>
-              <button type="submit" class="btn btn-obsidian">Отправить продавцу ➤</button>
+              <button type="submit" class="btn btn-obsidian">Отправить сообщение ➤</button>
             </div>
           </form>
         </div>
@@ -747,7 +810,7 @@ window.ClientPortal = (() => {
       e.preventDefault();
       AisaStore.sendChatMessage('client', root.querySelector('#sc-name').value.trim(), root.querySelector('#sc-text').value.trim());
       close();
-      app.toast('Сообщение отправлено!', 'Продавец получил ваш вопрос в чате Отдела продаж.', 'success');
+      app.toast('Сообщение доставлено!', 'Менеджер отдела продаж ответит вам в ближайшее время.', 'success');
     });
   }
 

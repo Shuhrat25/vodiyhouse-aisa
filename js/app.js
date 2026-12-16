@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Vodiy House · AISA — Main App Shell, Auth/Registration Modal, Notifications
+   Vodiy House · AISA v2.0 — App Shell, Day/Night HUD Switch, Auth & Notifications
    ========================================================================== */
 
 (() => {
@@ -12,6 +12,7 @@
     switchMode: (mode) => {
       notifOpen = false;
       AisaStore.setMode(mode);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     toast: (title, msg, type = 'info') => {
       const box = document.getElementById('toast-root');
@@ -52,8 +53,8 @@
             </div>
             <div class="modal-body">
               <div class="tabs-bar" style="width:100%;">
-                <button class="tab-btn ${authTab === 'register' ? 'active' : ''}" style="flex:1;" id="tab-reg">Регистрация клиента</button>
-                <button class="tab-btn ${authTab === 'login' ? 'active' : ''}" style="flex:1;" id="tab-log">Вход в аккаунт</button>
+                <button class="tab-btn ${authTab === 'register' ? 'active' : ''}" style="flex:1;" id="tab-reg">Регистрация</button>
+                <button class="tab-btn ${authTab === 'login' ? 'active' : ''}" style="flex:1;" id="tab-log">Вход</button>
               </div>
               <form id="auth-form" style="display:flex;flex-direction:column;gap:12px;">
                 ${authTab === 'register' ? `
@@ -71,7 +72,7 @@
                   <input class="input" type="password" id="au-pass" value="123456" required>
                 </div>
                 <button type="submit" class="btn btn-gold btn-lg" style="width:100%;">
-                  ${authTab === 'register' ? '✓ Зарегистрироваться' : 'Войти в кабинет'}
+                  ${authTab === 'register' ? '✓ Создать аккаунт' : 'Войти в кабинет'}
                 </button>
               </form>
             </div>
@@ -89,7 +90,7 @@
         const name = nameEl ? nameEl.value.trim() : 'Клиент Vodiy House';
         AisaStore.registerOrLogin({ name, phone, role: 'Клиент' });
         root.innerHTML = '';
-        appApi.toast('Добро пожаловать!', `Вы вошли как ${name}. Теперь можно бронировать квартиры в 1 клик.`, 'success');
+        appApi.toast('Добро пожаловать!', `Вы вошли как ${name}.`, 'success');
       });
     };
     draw();
@@ -97,28 +98,38 @@
 
   function render() {
     const state = AisaStore.getState();
+    const isClient = state.mode === 'client';
+    document.body.classList.toggle('showcase-dark', isClient);
+
     const unread = state.notifications.filter(n => !n.read).length;
     const root = document.getElementById('app');
 
     root.innerHTML = `
       <header class="top-nav">
         <div class="brand-wrap" id="brand-home">
-          <div class="brand-emblem">VH</div>
+          <div class="brand-emblem">V</div>
           <div>
-            <div class="brand-name">Vodiy <span>House</span> · AISA</div>
-            <div class="brand-tag">Платформа новостроек · Фергана</div>
+            <div class="brand-name">Vodiy <span>House</span></div>
+            <div class="brand-tag">Fergana Luxury Residences · AISA</div>
           </div>
         </div>
 
         <nav class="mode-pills">
-          <button class="mode-pill ${state.mode === 'client' ? 'active' : ''}" data-mode="client">🏛️ Сайт клиента (3D)</button>
+          <button class="mode-pill ${state.mode === 'client' ? 'active' : ''}" data-mode="client">🏛️ Витрина ЖК</button>
           <button class="mode-pill ${state.mode === 'sales' ? 'active' : ''}" data-mode="sales">💼 Отдел продаж</button>
-          <button class="mode-pill ${state.mode === 'content' ? 'active' : ''}" data-mode="content">📐 Контент-отдел</button>
+          <button class="mode-pill ${state.mode === 'content' ? 'active' : ''}" data-mode="content">📐 Контент</button>
           <button class="mode-pill ${state.mode === 'admin' ? 'active' : ''}" data-mode="admin">🛡️ Админ</button>
-          <button class="mode-pill ${state.mode === 'tgbot' ? 'active' : ''}" data-mode="tgbot">✈ Telegram-бот</button>
+          <button class="mode-pill ${state.mode === 'tgbot' ? 'active' : ''}" data-mode="tgbot">✈ Бот</button>
         </nav>
 
         <div class="nav-right">
+          ${isClient ? `
+            <div class="lighting-toggle" title="Переключить дневной и вечерний вид">
+              <button class="light-btn ${state.lighting === 'day' ? 'active' : ''}" data-set-light="day">☀️ День</button>
+              <button class="light-btn ${state.lighting === 'night' ? 'active' : ''}" data-set-light="night">🌙 Вечер</button>
+            </div>
+          ` : ''}
+
           <div class="notif-wrap">
             <button class="btn btn-dark-ghost btn-sm" id="btn-notifs" title="Уведомления">
               🔔 ${unread ? `<span class="notif-badge">${unread}</span>` : ''}
@@ -133,8 +144,8 @@
                   ${state.notifications.map(n => `
                     <div class="notif-row ${n.read ? '' : 'unread'}" data-n-mode="${n.targetMode}">
                       <strong style="font-size:13px;display:block;">${n.title}</strong>
-                      <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">${n.message}</div>
-                      <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">${n.date}</div>
+                      <div style="font-size:12px;color:#475569;margin-top:2px;">${n.message}</div>
+                      <div style="font-size:11px;color:#94a3b8;margin-top:4px;">${n.date}</div>
                     </div>
                   `).join('')}
                 </div>
@@ -143,14 +154,14 @@
           </div>
 
           ${state.currentUser ? `
-            <button class="btn btn-dark-ghost btn-sm" id="btn-user-out" title="Выйти">👤 ${state.currentUser.name.split(' ')[0]} · Выход</button>
+            <button class="btn btn-dark-ghost btn-sm" id="btn-user-out">👤 ${state.currentUser.name.split(' ')[0]}</button>
           ` : `
-            <button class="btn btn-gold btn-sm" id="btn-open-auth">👤 Регистрация / Вход</button>
+            <button class="btn btn-gold btn-sm" id="btn-open-auth">👤 Вход</button>
           `}
         </div>
       </header>
 
-      <main class="page-wrap" id="page-body"></main>
+      <main class="${isClient ? '' : 'page-wrap'}" id="page-body"></main>
     `;
 
     root.querySelector('#brand-home').onclick = () => {
@@ -162,10 +173,16 @@
       btn.addEventListener('click', () => appApi.switchMode(btn.dataset.mode));
     });
 
+    root.querySelectorAll('[data-set-light]').forEach(btn => {
+      btn.addEventListener('click', () => AisaStore.setLighting(btn.dataset.setLight));
+    });
+
     const authBtn = root.querySelector('#btn-open-auth');
     if (authBtn) authBtn.onclick = openAuthModal;
     const outBtn = root.querySelector('#btn-user-out');
-    if (outBtn) outBtn.onclick = () => { AisaStore.logoutUser(); appApi.toast('Выход', 'Вы вышли из клиентского профиля.', 'info'); };
+    if (outBtn) outBtn.onclick = () => {
+      if (confirm('Выйти из профиля клиента?')) AisaStore.logoutUser();
+    };
 
     root.querySelector('#btn-notifs').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -207,7 +224,6 @@
     }
   });
 
-  // Telegram Mini App (WebApp) auto-integration when opened inside Telegram
   if (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) {
     try {
       const tg = window.Telegram.WebApp;
